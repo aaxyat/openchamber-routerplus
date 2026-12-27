@@ -24,6 +24,16 @@ and show your balance and spend in OpenChamber's Usage list.
   keeps the 128 chat models, and merges `architecture.input_modalities` from
   `GET /v1/models` (with your key) so vision-capable models get screenshots.
   Image, video, and decision models are not registered as chat models.
+  `/v1/models` is not entitlement-filtered: it lists 265 entries (the 247
+  catalog ids plus 15 `rp-*` Cursor aliases and `demo-1`, `mock-1`,
+  `mock-image-1`), and `/v1/limits` is identical for Pass and credit models.
+  Only a call reveals coverage: a Pass key with `$0` credit gets `429
+  insufficient_quota` for every model except the Pass model, with no charge.
+- **Pass-only picker with a Show all toggle**: RouterPlus Pass covers only
+  `deepseek/deepseek-v4.1-flash-1214` (DeepSeek V4.1 Flash 1214, `$0`); every
+  other catalog model needs account credit. The provider therefore registers
+  only that model by default. **Show all catalog models** in the panel registers
+  every non-hidden chat model (128 today) when you have credit.
 - **Model hiding**: hide noisy models from the OpenCode picker without editing
   config; hidden ids persist in `~/.config/opencode/routerplus.json`.
 - **Stable session ids for sticky routing**: every RouterPlus request carries
@@ -80,7 +90,7 @@ the key there.
 | Path | Contents | Mode |
 |---|---|---|
 | `~/.config/opencode/routerplus-key` | API key, one line | `600` |
-| `~/.config/opencode/routerplus.json` | `{ "version": 1, "hiddenModels": ["…"] }` | `600` |
+| `~/.config/opencode/routerplus.json` | `{ "version": 1, "hiddenModels": ["…"], "modelScope": "pass" \| "all" }` | `600` |
 | `~/.cache/routerplus/catalog.json` | Last merged chat catalog | `600` |
 
 The plugin also falls back to the `TM_API_KEY` environment variable when no key
@@ -96,7 +106,14 @@ For provider `routerplus`, on every provider rebuild the plugin:
 - sets `settings.apiKey` = the key value read at transform time (never a
   `{file:…}` placeholder, which OpenCode does not resolve for providers added
   through `ctx.provider.transform`)
-- registers every non-hidden catalog chat model with:
+- selects models by `modelScope`:
+  - `"pass"` (default): only `deepseek/deepseek-v4.1-flash-1214`, the model
+    RouterPlus Pass covers. If a catalog ever stops listing that id, pass scope
+    falls back to every visible chat model so the picker is not empty.
+  - `"all"`: every non-hidden catalog chat model (128 today). Models outside
+    Pass return `429 insufficient_quota` until the account has credit.
+  - Hidden ids are excluded in both scopes.
+- registers each selected model with:
   - `limit.context` = catalog `context_length` (fallback `128000`)
   - `limit.output` = catalog `max_output_tokens` (fallback `32768`, RouterPlus's
     documented default when a model declares no maximum)
@@ -221,8 +238,9 @@ scripts/                Build, catalog generator, and hermetic tests
 All endpoints require `Authorization: Bearer <OPENCHAMBER_SERVICE_TOKEN>`.
 
 - `GET /health`
-- `GET /state` — key state, masked key, usage, catalog models (with `hidden`
-  and `vision` flags), catalog status, paths
+- `GET /state` — key state, masked key, usage, `modelScope`, catalog models
+  (with `pass`, `hidden`, `vision`, and `registered` flags), catalog status
+  (including `registeredCount`), paths
 - `POST /key` — `{ key }`: verify via `GET /v1/usage`, write the key file,
   refresh modalities from `/v1/models`
 - `DELETE /key` — remove the key
@@ -230,6 +248,8 @@ All endpoints require `Authorization: Bearer <OPENCHAMBER_SERVICE_TOKEN>`.
   `{ ok: false, error, errorType, status, requestId, state }`)
 - `POST /catalog/refresh` — refetch catalog and modalities
 - `PUT /models/hidden` — `{ modelId, hidden }`
+- `PUT /models/scope` — `{ mode: "pass" | "all" }`; state reports `modelScope`,
+  per-model `pass` / `hidden` / `registered`, and `catalog.registeredCount`
 - `POST /test` — `{ model? }` one billable 64-token chat completion
 - `POST /quota` — OpenChamber quota-provider wire
 
@@ -250,8 +270,13 @@ Environment overrides (used by tests, optional otherwise):
   Claude-specific `/v1/messages` features (e.g. `thinking` blocks) are not
   exposed separately.
 - RouterPlus Pass covers `deepseek/deepseek-v4.1-flash-1214`; other models
-  require account credit. The panel reports `insufficient_quota` rather than
-  hiding it.
+  require account credit. The default Pass-only picker hides them; turning on
+  **Show all catalog models** exposes the full catalog, and a call to a model
+  outside Pass reports `insufficient_quota` rather than pretending to work.
+- There is no RouterPlus endpoint that reports which models a key is entitled
+  to; the extension relies on the documented Pass model id and the gateway's
+  admission error, so a future plan change requires updating `PASS_MODEL_ID` in
+  `plugin/core.js`.
 - Targets OpenChamber 2.10+ with OpenCode v2; legacy v1 config hooks are not
   included.
 

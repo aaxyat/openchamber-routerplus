@@ -108,13 +108,48 @@ await check("pathsForHome places settings, key, and cache under the home directo
 
 await check("settings default to empty and roundtrip normalized hidden models at mode 600", () => {
   assert.deepEqual(core.readSettings(paths), core.emptySettings())
+  assert.equal(core.readSettings(paths).modelScope, "pass")
   core.writeSettings({ version: 1, hiddenModels: [" b ", "a", "a", "", 42] }, paths)
   assert.equal(statSync(paths.settingsPath).mode & 0o777, 0o600)
   assert.deepEqual(core.readSettings(paths).hiddenModels, ["a", "b"])
+  assert.equal(core.readSettings(paths).modelScope, "pass")
+  core.writeSettings({ version: 1, hiddenModels: [], modelScope: "all" }, paths)
+  assert.equal(core.readSettings(paths).modelScope, "all")
+  assert.equal(core.normalizeSettings({ modelScope: "bogus" }).modelScope, "pass")
   writeFileSync(paths.settingsPath, "{ broken")
   assert.throws(() => core.readSettings(paths), /not valid JSON/)
   assert.deepEqual(core.tryReadSettings(paths), core.emptySettings())
   core.writeSettings(core.emptySettings(), paths)
+})
+
+await check("selectPickerModels defaults to the Pass model and honors hidden models in all scope", () => {
+  const models = [{ id: core.PASS_MODEL_ID }, { id: "gpt-6-luna" }, { id: "other/chat" }]
+  assert.equal(core.PASS_MODEL_ID, "deepseek/deepseek-v4.1-flash-1214")
+  assert.deepEqual(
+    core.selectPickerModels(models, { hiddenModels: [], modelScope: "pass" }).map((m) => m.id),
+    [core.PASS_MODEL_ID],
+  )
+  assert.deepEqual(
+    core.selectPickerModels(models, { hiddenModels: [], modelScope: "all" }).map((m) => m.id),
+    [core.PASS_MODEL_ID, "gpt-6-luna", "other/chat"],
+  )
+  assert.deepEqual(
+    core
+      .selectPickerModels(models, { hiddenModels: ["gpt-6-luna"], modelScope: "all" })
+      .map((m) => m.id),
+    [core.PASS_MODEL_ID, "other/chat"],
+  )
+  assert.deepEqual(
+    core.selectPickerModels(models, { hiddenModels: [core.PASS_MODEL_ID], modelScope: "pass" }),
+    [],
+  )
+  // A catalog without the Pass id falls back to every visible chat model.
+  assert.deepEqual(
+    core
+      .selectPickerModels([{ id: "gpt-6-luna" }], { hiddenModels: [], modelScope: "pass" })
+      .map((m) => m.id),
+    ["gpt-6-luna"],
+  )
 })
 
 await check("key storage trims, writes mode 600, masks, rejects invalid values, and supports env fallback", () => {
@@ -192,6 +227,7 @@ await check("cache roundtrips at mode 600, is freshness-checked, and bundled cat
   assert.ok(bundled.every((m) => m.input.length >= 1 && m.context > 0 && m.output > 0))
   assert.ok(bundled.some((m) => m.input.includes("image")))
   assert.ok(bundled.some((m) => m.id === "gpt-6-luna" && m.cost.input === 0.1))
+  assert.ok(bundled.some((m) => m.id === core.PASS_MODEL_ID))
 })
 
 await check("loadCatalog serves fresh cache without network, merges modalities on refresh, and falls back on failure", async () => {

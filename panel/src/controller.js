@@ -162,6 +162,30 @@ export function createPanelController({ call, onChange = () => {} }) {
     }
   }
 
+  async function setModelScope(mode) {
+    const next = mode === "all" ? "all" : "pass"
+    setState({ busy: "scope", error: null, notice: null })
+    try {
+      const result = await call("/models/scope", {
+        method: "PUT",
+        body: JSON.stringify({ mode: next }),
+      })
+      const data = result.state ?? state.data
+      setState({
+        busy: null,
+        data,
+        notice:
+          next === "all"
+            ? `Picker now shows all ${data?.catalog?.registeredCount ?? data?.models?.length ?? 0} chat models`
+            : "Picker limited to the RouterPlus Pass model",
+      })
+      return true
+    } catch (error) {
+      setState({ busy: null, error: messageOf(error) })
+      return false
+    }
+  }
+
   async function runTest(model) {
     setState({ busy: "test", error: null, notice: null, testResult: null })
     try {
@@ -190,6 +214,7 @@ export function createPanelController({ call, onChange = () => {} }) {
     verifyKey,
     refreshCatalog,
     toggleHidden,
+    setModelScope,
     runTest,
   }
 }

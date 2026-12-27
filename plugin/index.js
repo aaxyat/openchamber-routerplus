@@ -21,6 +21,7 @@ import {
   SETTINGS_PATH,
   loadCatalog,
   readKey,
+  selectPickerModels,
   tryReadSettings,
 } from "./core.js"
 
@@ -157,7 +158,6 @@ export default {
 
     await ctx.provider.transform((editor) => {
       const settings = tryReadSettings()
-      const hidden = new Set(settings.hiddenModels)
       const key = readKey(undefined, { allowEnv: true }) ?? ""
       const info = providerInfo(sdk, key, apiBase)
 
@@ -173,9 +173,7 @@ export default {
         }
       })
 
-      const models = catalog.models
-        .filter((model) => !hidden.has(model.id))
-        .map((model) => modelInfo(sdk, model))
+      const models = selectPickerModels(catalog.models, settings).map((model) => modelInfo(sdk, model))
       editor.models.set(PROVIDER_ID, models)
     })
 

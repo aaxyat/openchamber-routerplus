@@ -17,6 +17,8 @@ import {
   CACHE_TTL_MS,
   CATALOG_URL_DEFAULT,
   KEY_PATH,
+  MODEL_SCOPES,
+  PASS_MODEL_ID,
   PROVIDER_ID,
   PROVIDER_NAME,
   RouterPlusError,
@@ -32,6 +34,7 @@ import {
   refreshCatalog,
   requestJson,
   sanitizeKey,
+  selectPickerModels,
   usageWindows,
   writeKey,
   writeSettings,
@@ -132,10 +135,13 @@ async function stateResponse() {
     }
   }
 
+  const picker = new Set(selectPickerModels(catalog.models, settings).map((model) => model.id))
   const models = catalog.models.map((model) => ({
     ...model,
     vision: model.input.includes("image"),
+    pass: model.id === PASS_MODEL_ID,
     hidden: hidden.has(model.id),
+    registered: picker.has(model.id),
   }))
 
   return {
@@ -144,6 +150,8 @@ async function stateResponse() {
     providerName: PROVIDER_NAME,
     baseURL: API_BASE,
     configured: Boolean(key),
+    modelScope: settings.modelScope,
+    passModelID: PASS_MODEL_ID,
     key: {
       present: Boolean(key),
       mask: maskKey(key),
@@ -158,6 +166,7 @@ async function stateResponse() {
       error: catalog.error,
       count: models.length,
       hiddenCount: models.filter((model) => model.hidden).length,
+      registeredCount: picker.size,
     },
     paths: {
       settings: SETTINGS_PATH,
@@ -260,6 +269,16 @@ async function setModelHidden(body) {
   else hidden.delete(modelId)
   writeSettings({ ...settings, hiddenModels: [...hidden] })
   return { ok: true, hidden: body.hidden, state: await stateResponse() }
+}
+
+async function setModelScope(body) {
+  const mode = typeof body.mode === "string" ? body.mode.trim() : ""
+  if (!MODEL_SCOPES.includes(mode)) {
+    throw new RequestError(400, 'mode must be "pass" or "all"')
+  }
+  const settings = readSettings()
+  writeSettings({ ...settings, modelScope: mode })
+  return { ok: true, modelScope: mode, state: await stateResponse() }
 }
 
 function pickTestModel(requested) {
@@ -451,6 +470,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (parts.length === 2 && parts[0] === "models" && parts[1] === "hidden" && req.method === "PUT") {
       json(res, 200, await setModelHidden(await parseJsonBody(req)))
+      return
+    }
+    if (parts.length === 2 && parts[0] === "models" && parts[1] === "scope" && req.method === "PUT") {
+      json(res, 200, await setModelScope(await parseJsonBody(req)))
       return
     }
     if (parts.length === 1 && parts[0] === "test" && req.method === "POST") {

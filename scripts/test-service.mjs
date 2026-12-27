@@ -25,6 +25,15 @@ const KEY_TWO = "tm_vk_fedcba9876543210fedcba9876543210fedcba9876543210"
 const catalog = {
   models: [
     {
+      id: "deepseek/deepseek-v4.1-flash-1214",
+      display_name: "DeepSeek V4.1 Flash 1214",
+      context_length: 1040000,
+      max_output_tokens: 131072,
+      output_modalities: ["text"],
+      pricing_usd_per_million: { prompt: "0.3", completion: "1.2" },
+      released: "2026-12-01",
+    },
+    {
       id: "gpt-6-luna",
       display_name: "GPT-6 Luna",
       context_length: 1050000,
@@ -56,6 +65,7 @@ const catalog = {
 
 const liveModels = {
   data: [
+    { id: "deepseek/deepseek-v4.1-flash-1214", architecture: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
     { id: "gpt-6-luna", architecture: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
     { id: "deepseek/deepseek-v4.1-flash-1017", architecture: { input_modalities: ["text"], output_modalities: ["text"] } },
     { id: "rp-luna", architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] } },
@@ -122,7 +132,7 @@ const stubServer = http.createServer((req, res) => {
         body = JSON.parse(raw)
       } catch {}
       stub.lastChat = body
-      if (body?.model === "gpt-6-luna" && stub.chatFail) {
+      if (stub.chatFail) {
         return send(
           429,
           { error: { message: "Insufficient credits", metadata: { error_type: "insufficient_quota" } } },
@@ -244,15 +254,28 @@ try {
     assert.equal(state.json.usageError, null)
     assert.equal(state.json.paths.settings, settingsPath)
     assert.equal(state.json.paths.cache, cachePath)
-    assert.deepEqual(state.json.models.map((m) => m.id), ["deepseek/deepseek-v4.1-flash-1017", "gpt-6-luna"])
+    assert.equal(state.json.modelScope, "pass")
+    assert.equal(state.json.passModelID, "deepseek/deepseek-v4.1-flash-1214")
+    assert.deepEqual(state.json.models.map((m) => m.id), [
+      "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4.1-flash-1214",
+      "gpt-6-luna",
+    ])
     const gpt = state.json.models.find((m) => m.id === "gpt-6-luna")
     assert.equal(gpt.context, 1050000)
     assert.equal(gpt.output, 128000)
     assert.equal(gpt.vision, false, "no key yet, so /v1/models modalities are unknown")
     assert.equal(gpt.hidden, false)
+    assert.equal(gpt.pass, false)
+    assert.equal(gpt.registered, false, "Pass-only scope registers only the Pass model")
+    const pass = state.json.models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1214")
+    assert.equal(pass.pass, true)
+    assert.equal(pass.registered, true)
     const deepseek = state.json.models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1017")
     assert.equal(deepseek.output, 32768)
-    assert.equal(state.json.catalog.count, 2)
+    assert.equal(deepseek.registered, false)
+    assert.equal(state.json.catalog.count, 3)
+    assert.equal(state.json.catalog.registeredCount, 1)
     assert.equal(state.json.catalog.stale, false)
     assert.equal(stub.modelsCalls, 0)
     assert.equal(statSync(cachePath).mode & 0o777, 0o600)
@@ -303,6 +326,7 @@ try {
     assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")), {
       version: 1,
       hiddenModels: ["deepseek/deepseek-v4.1-flash-1017"],
+      modelScope: "pass",
     })
     assert.equal(hidden.json.state.catalog.hiddenCount, 1)
     assert.equal(
@@ -326,6 +350,48 @@ try {
     assert.equal(shown.json.state.catalog.hiddenCount, 0)
   })
 
+  await check("model scope switches between Pass-only (1 model) and all catalog chat models", async () => {
+    const bad = await call("/models/scope", { method: "PUT", body: { mode: "everything" } })
+    assert.equal(bad.status, 400)
+
+    const all = await call("/models/scope", { method: "PUT", body: { mode: "all" } })
+    assert.equal(all.status, 200)
+    assert.equal(all.json.ok, true)
+    assert.equal(all.json.modelScope, "all")
+    assert.equal(all.json.state.modelScope, "all")
+    assert.equal(all.json.state.catalog.registeredCount, 3)
+    assert.equal(all.json.state.models.every((model) => model.registered), true)
+    assert.equal(JSON.parse(readFileSync(settingsPath, "utf8")).modelScope, "all")
+
+    // Hiding still removes a model from the picker in all scope.
+    const hidden = await call("/models/hidden", {
+      method: "PUT",
+      body: { modelId: "gpt-6-luna", hidden: true },
+    })
+    assert.equal(hidden.json.state.catalog.registeredCount, 2)
+    assert.equal(
+      hidden.json.state.models.find((m) => m.id === "gpt-6-luna").registered,
+      false,
+    )
+    await call("/models/hidden", {
+      method: "PUT",
+      body: { modelId: "gpt-6-luna", hidden: false },
+    })
+
+    const pass = await call("/models/scope", { method: "PUT", body: { mode: "pass" } })
+    assert.equal(pass.status, 200)
+    assert.equal(pass.json.state.modelScope, "pass")
+    assert.equal(pass.json.state.catalog.registeredCount, 1)
+    assert.equal(
+      pass.json.state.models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1214").registered,
+      true,
+    )
+    assert.equal(
+      pass.json.state.models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1017").registered,
+      false,
+    )
+  })
+
   await check("catalog refresh picks up new chat models and surfaces failures", async () => {
     catalog.models.push({
       id: "new/model-x",
@@ -339,7 +405,7 @@ try {
       const refreshed = await call("/catalog/refresh", { method: "POST" })
       assert.equal(refreshed.status, 200)
       assert.equal(refreshed.json.ok, true)
-      assert.equal(refreshed.json.state.catalog.count, 3)
+      assert.equal(refreshed.json.state.catalog.count, 4)
       assert.ok(refreshed.json.state.models.some((m) => m.id === "new/model-x"))
 
       stub.catalogFail = true
@@ -357,7 +423,7 @@ try {
     const result = await call("/test", { method: "POST", body: {} })
     assert.equal(result.status, 200)
     assert.equal(result.json.ok, true)
-    assert.equal(result.json.model, "gpt-6-luna")
+    assert.equal(result.json.model, "deepseek/deepseek-v4.1-flash-1214")
     assert.equal(result.json.text, "ROUTERPLUS OK")
     assert.equal(result.json.costUsd, 0.000012)
     assert.equal(result.json.promptTokens, 12)
@@ -366,7 +432,7 @@ try {
     assert.equal(result.json.attempts, 1)
     assert.equal(result.json.requestId, "req-chat-ok")
     assert.ok(result.json.latencyMs >= 0)
-    assert.equal(stub.lastChat.model, "gpt-6-luna")
+    assert.equal(stub.lastChat.model, "deepseek/deepseek-v4.1-flash-1214")
     assert.equal(stub.lastChat.max_tokens, 64)
     assert.equal(stub.lastChat.messages.length, 1)
     assert.equal(result.text.includes(KEY), false)
@@ -385,7 +451,7 @@ try {
     stub.chatFail = false
     assert.equal(failed.status, 200)
     assert.equal(failed.json.ok, false)
-    assert.equal(failed.json.model, "gpt-6-luna")
+    assert.equal(failed.json.model, "deepseek/deepseek-v4.1-flash-1214")
     assert.equal(failed.json.errorType, "insufficient_quota")
     assert.equal(failed.json.status, 429)
     assert.equal(failed.json.requestId, "req-chat-fail")

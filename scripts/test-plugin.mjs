@@ -38,6 +38,15 @@ const catalogModels = [
     cost: { input: 0.3, output: 1.2, cacheRead: 0.3, cacheWrite: 0.3 },
     released: "2026-10-17",
   },
+  {
+    id: "deepseek/deepseek-v4.1-flash-1214",
+    name: "DeepSeek V4.1 Flash 1214",
+    context: 1040000,
+    output: 131072,
+    input: ["text", "image"],
+    cost: { input: 0.3, output: 1.2, cacheRead: 0.3, cacheWrite: 0.3 },
+    released: "2026-12-01",
+  },
 ]
 core.writeCache({ fetchedAt: Date.now(), models: catalogModels }, paths)
 
@@ -95,6 +104,8 @@ const plugin = pluginModule.default
 const ensureRouterPlusSessionHeader = pluginModule.ensureRouterPlusSessionHeader
 assert.equal(plugin.id, "routerplus")
 const cleanup = await plugin.setup(ctx)
+// Let fs.watch start delivering directory events before the first write.
+await new Promise((resolve) => setTimeout(resolve, 120))
 
 const results = []
 const check = async (name, fn) => {
@@ -123,11 +134,22 @@ try {
     assert.equal(provider.settings.apiKey, "")
     assert.equal(JSON.stringify(provider).includes("{file:"), false)
     assert.equal(fetchCalls.length, 0, "a fresh cache must not hit the network")
+    assert.deepEqual(
+      modelSets.get("routerplus").map((m) => m.id),
+      [core.PASS_MODEL_ID],
+      "default scope is Pass-only",
+    )
   })
 
-  await check("models map catalog metadata, vision, prices, limits, and releases", async () => {
+  await check("model metadata maps for every chat model in all scope", async () => {
+    core.writeSettings({ version: 1, hiddenModels: [], modelScope: "all" }, paths)
+    assert.equal(await waitFor(() => modelSets.get("routerplus")?.length === 3), true)
     const models = modelSets.get("routerplus")
-    assert.deepEqual(models.map((m) => m.id), ["deepseek/deepseek-v4.1-flash-1017", "gpt-6-luna"])
+    assert.deepEqual(models.map((m) => m.id), [
+      "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4.1-flash-1214",
+      "gpt-6-luna",
+    ])
     const gpt = models.find((m) => m.id === "gpt-6-luna")
     assert.equal(gpt.providerID, "routerplus")
     assert.equal(gpt.modelID, "gpt-6-luna")
@@ -148,6 +170,33 @@ try {
     assert.deepEqual(deepseek.cost, [
       { input: 0.3, output: 1.2, cache: { read: 0.3, write: 0.3 } },
     ])
+
+    const pass = models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1214")
+    assert.equal(pass.name, "DeepSeek V4.1 Flash 1214")
+    assert.deepEqual(pass.capabilities.input, ["text", "image"])
+    assert.deepEqual(pass.limit, { context: 1040000, output: 131072 })
+  })
+
+  await check("Pass-only scope exposes only the Pass model; all scope exposes every visible chat model", async () => {
+    core.writeSettings({ version: 1, hiddenModels: [], modelScope: "pass" }, paths)
+    assert.equal(
+      await waitFor(
+        () =>
+          modelSets.get("routerplus")?.length === 1 &&
+          modelSets.get("routerplus")[0].id === core.PASS_MODEL_ID,
+      ),
+      true,
+    )
+    core.writeSettings({ version: 1, hiddenModels: [], modelScope: "all" }, paths)
+    assert.equal(await waitFor(() => modelSets.get("routerplus")?.length === 3), true)
+    core.writeSettings({ version: 1, hiddenModels: ["gpt-6-luna"], modelScope: "all" }, paths)
+    assert.equal(await waitFor(() => modelSets.get("routerplus")?.length === 2), true)
+    assert.deepEqual(modelSets.get("routerplus").map((m) => m.id), [
+      "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4.1-flash-1214",
+    ])
+    core.writeSettings({ version: 1, hiddenModels: [], modelScope: "pass" }, paths)
+    assert.equal(await waitFor(() => modelSets.get("routerplus")?.length === 1), true)
   })
 
   await check("registers a model.request hook that guarantees a consistent x-session-id header", async () => {
@@ -206,6 +255,8 @@ try {
   })
 
   await check("writing the key file triggers a reload and the transform reads the new key", async () => {
+    core.writeSettings({ version: 1, hiddenModels: [], modelScope: "all" }, paths)
+    assert.equal(await waitFor(() => modelSets.get("routerplus")?.length === 3), true)
     const before = reloadCount
     const key = "tm_vk_plugin_test_key"
     core.writeKey(key, paths)
@@ -214,22 +265,19 @@ try {
       await waitFor(() => reloadCount > before && providers.get("routerplus")?.settings.apiKey === key),
       true,
     )
-    assert.equal(modelsWithKey().length, 2)
+    assert.equal(modelsWithKey().length, 3)
     assert.equal(readFileSync(paths.keyPath, "utf8"), key)
   })
 
   await check("hidden models are excluded from the registered inventory until shown again", async () => {
-    core.writeSettings({ version: 1, hiddenModels: ["gpt-6-luna"] }, paths)
-    assert.equal(
-      await waitFor(
-        () =>
-          modelSets.get("routerplus")?.length === 1 &&
-          modelSets.get("routerplus")[0].id === "deepseek/deepseek-v4.1-flash-1017",
-      ),
-      true,
-    )
-    core.writeSettings({ version: 1, hiddenModels: [] }, paths)
+    core.writeSettings({ version: 1, hiddenModels: ["gpt-6-luna"], modelScope: "all" }, paths)
     assert.equal(await waitFor(() => modelSets.get("routerplus")?.length === 2), true)
+    assert.deepEqual(modelSets.get("routerplus").map((m) => m.id), [
+      "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4.1-flash-1214",
+    ])
+    core.writeSettings({ version: 1, hiddenModels: [], modelScope: "all" }, paths)
+    assert.equal(await waitFor(() => modelSets.get("routerplus")?.length === 3), true)
   })
 
   await check("removing the key triggers a reload and clears the provider key", async () => {
@@ -245,15 +293,26 @@ try {
     rmSync(paths.cachePath, { force: true })
     failFetch = true
     try {
-      core.writeSettings({ version: 1, hiddenModels: [] }, paths)
+      core.writeSettings({ version: 1, hiddenModels: [], modelScope: "all" }, paths)
       const bundled = core.readBundledCatalog()
       assert.ok(bundled.length >= 100)
+      assert.ok(bundled.some((m) => m.id === core.PASS_MODEL_ID))
       assert.equal(
         await waitFor(() => modelSets.get("routerplus")?.length === bundled.length),
         true,
       )
       const gpt = modelSets.get("routerplus").find((m) => m.id === "gpt-6-luna")
       assert.deepEqual(gpt.capabilities.input, ["text", "image"])
+
+      core.writeSettings({ version: 1, hiddenModels: [], modelScope: "pass" }, paths)
+      assert.equal(
+        await waitFor(
+          () =>
+            modelSets.get("routerplus")?.length === 1 &&
+            modelSets.get("routerplus")[0].id === core.PASS_MODEL_ID,
+        ),
+        true,
+      )
     } finally {
       failFetch = false
     }

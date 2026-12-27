@@ -31,7 +31,9 @@ const modelGpt = {
   output: 128000,
   input: ["text", "image"],
   vision: true,
+  pass: false,
   hidden: false,
+  registered: false,
   cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
   released: "2026-09-22",
 }
@@ -42,9 +44,24 @@ const modelDeepseek = {
   output: 32768,
   input: ["text"],
   vision: false,
+  pass: false,
   hidden: true,
+  registered: false,
   cost: { input: 0.3, output: 1.2, cacheRead: 0.3, cacheWrite: 0.3 },
   released: "2026-10-17",
+}
+const modelPass = {
+  id: "deepseek/deepseek-v4.1-flash-1214",
+  name: "DeepSeek V4.1 Flash 1214",
+  context: 1040000,
+  output: 131072,
+  input: ["text", "image"],
+  vision: true,
+  pass: true,
+  hidden: false,
+  registered: true,
+  cost: { input: 0.3, output: 1.2, cacheRead: 0.3, cacheWrite: 0.3 },
+  released: "2026-12-01",
 }
 const modelOther = {
   id: "other/chat",
@@ -53,7 +70,9 @@ const modelOther = {
   output: 32768,
   input: ["text"],
   vision: false,
+  pass: false,
   hidden: false,
+  registered: false,
   cost: null,
   released: null,
 }
@@ -64,11 +83,20 @@ function baseBacking(overrides = {}) {
     providerName: "RouterPlus",
     baseURL: "https://api.routerplus.com/v1",
     configured: true,
+    modelScope: "pass",
+    passModelID: "deepseek/deepseek-v4.1-flash-1214",
     key: { present: true, mask: "tm_vk_…abcd (54 chars)", path: "/tmp/routerplus-key" },
     usage,
     usageError: null,
-    models: [modelGpt, modelDeepseek, modelOther],
-    catalog: { fetchedAt: Date.now(), stale: false, error: null, count: 3, hiddenCount: 1 },
+    models: [modelGpt, modelDeepseek, modelPass, modelOther],
+    catalog: {
+      fetchedAt: Date.now(),
+      stale: false,
+      error: null,
+      count: 4,
+      hiddenCount: 1,
+      registeredCount: 1,
+    },
     paths: { settings: "/tmp/routerplus.json", key: "/tmp/routerplus-key", cache: "/tmp/catalog.json" },
     ...overrides,
   }
@@ -82,8 +110,17 @@ let refreshFail = false
 let testFail = false
 let keyReject = false
 
-function syncHiddenCount() {
+function recompute() {
+  const hasPass = backing.models.some((model) => model.id === backing.passModelID)
+  let registered = 0
+  for (const model of backing.models) {
+    const inScope = backing.modelScope === "all" || model.id === backing.passModelID || !hasPass
+    model.registered = !model.hidden && inScope
+    if (model.registered) registered += 1
+  }
+  backing.catalog.count = backing.models.length
   backing.catalog.hiddenCount = backing.models.filter((model) => model.hidden).length
+  backing.catalog.registeredCount = registered
 }
 
 async function fakeCall(path, options = {}) {
@@ -128,15 +165,20 @@ async function fakeCall(path, options = {}) {
     if (!backing.models.some((model) => model.id === "fresh/model")) {
       backing.models.push({ ...modelOther, id: "fresh/model", name: "Fresh Model" })
     }
-    backing.catalog.count = backing.models.length
+    recompute()
     backing.catalog.stale = false
     return { ok: true, state: clone(backing) }
   }
   if (path === "/models/hidden" && method === "PUT") {
     const model = backing.models.find((item) => item.id === body.modelId)
     model.hidden = body.hidden
-    syncHiddenCount()
+    recompute()
     return { ok: true, hidden: body.hidden, state: clone(backing) }
+  }
+  if (path === "/models/scope" && method === "PUT") {
+    backing.modelScope = body.mode === "all" ? "all" : "pass"
+    recompute()
+    return { ok: true, modelScope: backing.modelScope, state: clone(backing) }
   }
   if (path === "/test" && method === "POST") {
     const model = body?.model ?? "gpt-6-luna"
@@ -178,21 +220,33 @@ try {
   await check("refresh loads state and clears loading", async () => {
     await controller.refresh()
     assert.equal(controller.snapshot().loading, false)
-    assert.equal(controller.snapshot().data.models.length, 3)
+    assert.equal(controller.snapshot().data.models.length, 4)
+    assert.equal(controller.snapshot().data.modelScope, "pass")
     assert.equal(controller.snapshot().data.key.present, true)
   })
 
   await check("visibleModels applies hidden and text filters", async () => {
-    assert.deepEqual(controller.visibleModels().map((m) => m.id), ["gpt-6-luna", "other/chat"])
+    assert.deepEqual(controller.visibleModels().map((m) => m.id), [
+      "gpt-6-luna",
+      "deepseek/deepseek-v4.1-flash-1214",
+      "other/chat",
+    ])
     controller.setFilter("deep")
-    assert.deepEqual(controller.visibleModels().map((m) => m.id), [])
+    assert.deepEqual(controller.visibleModels().map((m) => m.id), [
+      "deepseek/deepseek-v4.1-flash-1214",
+    ])
     controller.setFilter("gpt")
     assert.deepEqual(controller.visibleModels().map((m) => m.id), ["gpt-6-luna"])
     controller.setFilter("")
     controller.setShowHidden(true)
     assert.deepEqual(
       controller.visibleModels().map((m) => m.id),
-      ["gpt-6-luna", "deepseek/deepseek-v4.1-flash-1017", "other/chat"],
+      [
+        "gpt-6-luna",
+        "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4.1-flash-1214",
+        "other/chat",
+      ],
     )
     controller.setShowHidden(false)
   })
@@ -250,12 +304,30 @@ try {
     await controller.toggleHidden("gpt-6-luna", false)
   })
 
+  await check("setModelScope switches between Pass-only and all catalog models", async () => {
+    calls = []
+    controller.clearMessages()
+    assert.equal(await controller.setModelScope("all"), true)
+    assert.equal(calls[0].method, "PUT")
+    assert.equal(calls[0].path, "/models/scope")
+    assert.deepEqual(calls[0].body, { mode: "all" })
+    assert.equal(controller.snapshot().data.modelScope, "all")
+    assert.equal(controller.snapshot().data.catalog.registeredCount, 4)
+    assert.match(controller.snapshot().notice, /Picker now shows all 4 chat models/)
+
+    assert.equal(await controller.setModelScope("pass"), true)
+    assert.deepEqual(calls[1].body, { mode: "pass" })
+    assert.equal(controller.snapshot().data.modelScope, "pass")
+    assert.equal(controller.snapshot().data.catalog.registeredCount, 1)
+    assert.match(controller.snapshot().notice, /Pass model/)
+  })
+
   await check("refreshCatalog updates the inventory and surfaces failures", async () => {
     calls = []
     assert.equal(await controller.refreshCatalog(), true)
     assert.equal(calls[0].path, "/catalog/refresh")
-    assert.equal(controller.snapshot().data.catalog.count, 4)
-    assert.match(controller.snapshot().notice, /Catalog refreshed · 4 chat models/)
+    assert.equal(controller.snapshot().data.catalog.count, 5)
+    assert.match(controller.snapshot().notice, /Catalog refreshed · 5 chat models/)
 
     refreshFail = true
     assert.equal(await controller.refreshCatalog(), false)

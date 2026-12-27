@@ -14,6 +14,11 @@ import { dirname, join } from "node:path"
 
 export const PROVIDER_ID = "routerplus"
 export const PROVIDER_NAME = "RouterPlus"
+// RouterPlus Pass covers this model only; every other catalog model needs
+// account credit. There is no entitlement endpoint, so this is the one id
+// the gateway's admission error names for Pass-only balances.
+export const PASS_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214"
+export const MODEL_SCOPES = ["pass", "all"]
 export const API_BASE_DEFAULT = "https://api.routerplus.com/v1"
 export const CATALOG_URL_DEFAULT = "https://app.routerplus.com/api/models.json"
 export const SETTINGS_VERSION = 1
@@ -56,7 +61,7 @@ function atomicWrite(path, text, mode = 0o600) {
 // Settings (~/.config/opencode/routerplus.json) — non-secret, mode 600.
 
 export function emptySettings() {
-  return { version: SETTINGS_VERSION, hiddenModels: [] }
+  return { version: SETTINGS_VERSION, hiddenModels: [], modelScope: "pass" }
 }
 
 export function normalizeSettings(parsed) {
@@ -66,7 +71,24 @@ export function normalizeSettings(parsed) {
   settings.hiddenModels = [
     ...new Set(list.filter((id) => typeof id === "string" && id.trim()).map((id) => id.trim())),
   ].sort()
+  settings.modelScope = parsed.modelScope === "all" ? "all" : "pass"
   return settings
+}
+
+// Which catalog chat models the OpenCode provider exposes.
+// - "pass" (default): only PASS_MODEL_ID, because a Pass key with $0 credit
+//   gets 429 insufficient_quota for every other model.
+// - "all": every non-hidden catalog chat model (needs RouterPlus credit for
+//   models outside Pass).
+// If a catalog no longer carries the Pass id, "pass" falls back to all
+// visible models instead of stranding an empty picker.
+export function selectPickerModels(models, settings) {
+  const hidden = new Set(Array.isArray(settings?.hiddenModels) ? settings.hiddenModels : [])
+  const visible = (Array.isArray(models) ? models : []).filter((model) => !hidden.has(model.id))
+  if (settings?.modelScope === "all") return visible
+  const pass = visible.find((model) => model.id === PASS_MODEL_ID)
+  if (pass) return [pass]
+  return (Array.isArray(models) ? models : []).some((model) => model.id === PASS_MODEL_ID) ? [] : visible
 }
 
 export function readSettings(paths = PATHS) {

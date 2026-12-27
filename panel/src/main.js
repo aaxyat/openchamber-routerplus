@@ -83,7 +83,9 @@ style.textContent = `
   .model-list { max-height: 340px; overflow: auto; border: 1px solid var(--oc-border, #e6e6e6); border-radius: var(--oc-radius, 8px); }
   .model { padding: 8px 10px; border-bottom: 1px solid var(--oc-border, #e6e6e6); display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
   .model:last-child { border-bottom: 0; }
-  .model.is-hidden { opacity: 0.62; }
+  .model.is-hidden, .model.is-unregistered { opacity: 0.62; }
+  .scope-box { border: 1px solid var(--oc-border, #e6e6e6); border-radius: var(--oc-radius, 8px); padding: 8px 10px; margin-bottom: 8px; }
+  .scope-box p { margin: 4px 0 0; }
   .model-main { min-width: 0; flex: 1; }
   .model-name { font-weight: 600; }
   .model-id { color: var(--oc-muted, #666); font-family: var(--oc-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11px; overflow-wrap: anywhere; }
@@ -344,14 +346,44 @@ function renderModelsCard(state) {
   const head = el("div", "card-head")
   head.append(el("h2", null, "Models"))
   const hiddenCount = data.catalog?.hiddenCount ?? 0
+  const registeredCount = data.catalog?.registeredCount ?? 0
   head.append(
     el(
       "span",
       "muted small",
-      `${data.catalog?.count ?? data.models?.length ?? 0} chat models${hiddenCount ? ` · ${hiddenCount} hidden` : ""}`,
+      `${data.catalog?.count ?? data.models?.length ?? 0} chat models${hiddenCount ? ` · ${hiddenCount} hidden` : ""} · ${registeredCount} in picker`,
     ),
   )
   card.append(head)
+
+  const scopeOn = data.modelScope === "all"
+  const passModelID = data.passModelID ?? "deepseek/deepseek-v4.1-flash-1214"
+  const scopeBox = el("div", "scope-box")
+  const scopeLabel = el("label", "check")
+  const scopeCheck = document.createElement("input")
+  scopeCheck.type = "checkbox"
+  scopeCheck.id = "scope-all"
+  scopeCheck.checked = scopeOn
+  scopeCheck.disabled = state.busy === "scope"
+  scopeCheck.addEventListener("change", () => {
+    void controller.setModelScope(scopeCheck.checked ? "all" : "pass")
+  })
+  scopeLabel.append(
+    scopeCheck,
+    el("span", null, "Show all catalog models"),
+    el("span", "muted small", "(needs RouterPlus credit)"),
+  )
+  scopeBox.append(scopeLabel)
+  scopeBox.append(
+    el(
+      "p",
+      "muted small",
+      scopeOn
+        ? `All ${data.catalog?.count ?? 0} chat models (minus hidden) are registered; models outside Pass return 429 insufficient_quota until you add credit.`
+        : `Only the Pass model (${passModelID}, $0) is registered in the picker. Turn this on to register all ${data.catalog?.count ?? 0} chat models; the others need RouterPlus credit.`,
+    ),
+  )
+  card.append(scopeBox)
 
   const tools = el("div", "model-tools")
   const search = document.createElement("input")
@@ -386,12 +418,21 @@ function renderModelsCard(state) {
     list.append(empty)
   }
   for (const model of visible.slice(0, 400)) {
-    const row = el("div", `model${model.hidden ? " is-hidden" : ""}`)
+    const rowClass = model.hidden
+      ? "model is-hidden"
+      : model.registered === false
+        ? "model is-unregistered"
+        : "model"
+    const row = el("div", rowClass)
     const main = el("div", "model-main")
     main.append(el("div", "model-name", model.name), el("div", "model-id", model.id))
     const meta = el("div", "model-meta")
     meta.append(badge(`${fmtTokens(model.context)} ctx`), badge(`${fmtTokens(model.output)} out`))
+    if (model.pass) meta.append(badge("Pass · $0", "good"))
     if (model.vision) meta.append(badge("vision", "vision"))
+    if (model.registered === false && !model.hidden && model.pass !== true) {
+      meta.append(badge("not in picker"))
+    }
     if (model.hidden) meta.append(badge("hidden", "warn"))
     if (model.cost) {
       meta.append(badge(`${fmtRate(model.cost.input)} in · ${fmtRate(model.cost.output)} out /1M`))
