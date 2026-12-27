@@ -43,6 +43,12 @@ function modelInfo(sdk, model) {
     output: ["text"],
   }
   const limit = { context: model.context, output: model.output }
+  // OpenCode variants merge their settings into the model request options;
+  // the OpenAI-compatible runtime sends reasoningEffort as reasoning_effort.
+  const variants = (model.reasoning ?? []).map((level) => ({
+    id: level,
+    settings: { reasoningEffort: level },
+  }))
   const cost = model.cost
     ? [
         {
@@ -65,7 +71,7 @@ function modelInfo(sdk, model) {
       name: model.name,
       capabilities,
       limit,
-      variants: [],
+      variants,
       cost,
       time,
       status: "active",
@@ -78,7 +84,7 @@ function modelInfo(sdk, model) {
     name: model.name,
     capabilities,
     limit,
-    variants: [],
+    variants,
     cost,
     time,
   }

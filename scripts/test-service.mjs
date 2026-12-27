@@ -271,6 +271,7 @@ try {
     const pass = state.json.models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1214")
     assert.equal(pass.pass, true)
     assert.equal(pass.registered, true)
+    assert.deepEqual(pass.reasoning, ["none", "low", "medium", "high", "max"])
     const deepseek = state.json.models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1017")
     assert.equal(deepseek.output, 32768)
     assert.equal(deepseek.registered, false)

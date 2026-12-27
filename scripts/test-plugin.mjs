@@ -159,7 +159,14 @@ try {
     assert.deepEqual(gpt.cost, [
       { input: 0.1, output: 0.5, cache: { read: 0.01, write: 0.125 } },
     ])
-    assert.deepEqual(gpt.variants, [])
+    assert.deepEqual(gpt.variants, [
+      { id: "none", settings: { reasoningEffort: "none" } },
+      { id: "low", settings: { reasoningEffort: "low" } },
+      { id: "medium", settings: { reasoningEffort: "medium" } },
+      { id: "high", settings: { reasoningEffort: "high" } },
+      { id: "xhigh", settings: { reasoningEffort: "xhigh" } },
+      { id: "max", settings: { reasoningEffort: "max" } },
+    ])
     assert.equal(gpt.time.released, Date.parse("2026-09-22"))
     assert.equal(gpt.status, "active")
     assert.equal(gpt.enabled, true)
@@ -175,6 +182,17 @@ try {
     assert.equal(pass.name, "DeepSeek V4.1 Flash 1214")
     assert.deepEqual(pass.capabilities.input, ["text", "image"])
     assert.deepEqual(pass.limit, { context: 1040000, output: 131072 })
+    assert.deepEqual(
+      pass.variants,
+      ["none", "low", "medium", "high", "max"].map((level) => ({
+        id: level,
+        settings: { reasoningEffort: level },
+      })),
+    )
+    assert.deepEqual(
+      deepseek.variants.map((variant) => variant.id),
+      ["none", "low", "medium", "high", "max"],
+    )
   })
 
   await check("Pass-only scope exposes only the Pass model; all scope exposes every visible chat model", async () => {

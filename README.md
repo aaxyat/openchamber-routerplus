@@ -36,6 +36,13 @@ and show your balance and spend in OpenChamber's Usage list.
   every non-hidden chat model (128 today) when you have credit.
 - **Model hiding**: hide noisy models from the OpenCode picker without editing
   config; hidden ids persist in `~/.config/opencode/routerplus.json`.
+- **Thinking levels (reasoning effort)**: reasoning models get OpenCode model
+  variants (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` as the
+  family supports) that appear as the composer's **Thinking** menu. Selecting
+  one sends `reasoning_effort` on the chat request. The Pass model exposes
+  `none`, `low`, `medium`, `high`, and `max` (plus the model default). Verified
+  live on the Pass model: `none` returns 0 reasoning tokens, while `max`
+  reasoned in an OpenCode session end to end.
 - **Stable session ids for sticky routing**: every RouterPlus request carries
   one consistent `x-session-id` per OpenCode session (see
   [Session affinity and caching](#session-affinity-and-caching)).
@@ -114,6 +121,11 @@ For provider `routerplus`, on every provider rebuild the plugin:
     Pass return `429 insufficient_quota` until the account has credit.
   - Hidden ids are excluded in both scopes.
 - registers each selected model with:
+  - `variants` = one entry per thinking level from `reasoningLevelsFor(id)`:
+    `{ id: level, settings: { reasoningEffort: level } }`. OpenCode merges the
+    selected variant's settings into the request, and the OpenAI-compatible
+    runtime sends them as `reasoning_effort` (see
+    [Thinking levels](#thinking-levels)).
   - `limit.context` = catalog `context_length` (fallback `128000`)
   - `limit.output` = catalog `max_output_tokens` (fallback `32768`, RouterPlus's
     documented default when a model declares no maximum)
@@ -126,6 +138,58 @@ For provider `routerplus`, on every provider rebuild the plugin:
 
 Changes to the key file, settings, or catalog cache trigger a debounced
 provider reload without restarting OpenChamber.
+
+## Thinking levels
+
+OpenChamber shows the **Thinking** menu in the composer when a model declares
+variants. The RouterPlus plugin builds them from `reasoningLevelsFor(id)` in
+`plugin/core.js`:
+
+```json
+{ "id": "max", "settings": { "reasoningEffort": "max" } }
+```
+
+Selecting a level merges those settings into the model request; the
+OpenAI-compatible runtime translates `reasoningEffort` to the top-level
+`reasoning_effort` field that RouterPlus accepts on `/v1/chat/completions`
+(verified with a captured request: `"reasoning_effort": "max"`).
+
+RouterPlus's public catalog does not publish reasoning capability or effort
+levels, so the extension maps known reasoning families conservatively:
+
+| Family | Levels offered |
+|---|---|
+| `deepseek/*` (V3.1 hybrid, V4.x) | `none`, `low`, `medium`, `high`, `max` |
+| `claude-*` | `low`–`max`; `none` added for Haiku 5.5, Sonnet 5, Opus 5; none for Haiku 4.5 |
+| `gpt-5.4`, `gpt-5.5` | `none`, `low`, `medium`, `high`, `xhigh` |
+| `gpt-5.6*`, `gpt-6*` | `none`, `low`, `medium`, `high`, `xhigh`, `max` |
+| `gpt-5-mini`, `gpt-5-nano` | `minimal`, `low`, `medium`, `high` |
+| `openai/gpt-oss-*` | `low`, `medium`, `high` |
+| Gemini 2.5 / 3.x | family-specific `minimal`/`low`/`medium`/`high`/`none` sets |
+| `z-ai/glm-5.3*`, `glm-5.4` | `low`, `high`, `max` (always-reasoning on some providers) |
+| Kimi K3*, K2.x, MiniMax, Grok, Qwen, Muse, and other known reasoning ids | per-family sets |
+
+Clearly non-reasoning models (GPT-4.1/4o, Llama, Gemma 3, Codestral,
+Ministral, Qwen VL instruct, Claude Haiku 4.5, and unmatched ids) register no
+variants, so no Thinking menu appears for them. RouterPlus clamps an effort to
+the nearest level a serving provider declares; on models that always reason
+(some GLM 5.3 providers), `none` runs at the lowest level.
+
+Live probe on `deepseek/deepseek-v4.1-flash-1214` (Pass, cost `$0`), reasoning
+tokens from the audit ledger:
+
+| `reasoning_effort` | Reasoning tokens |
+|---|---|
+| `none` | 0 |
+| `minimal` | 18 |
+| `low` | 17 |
+| `medium` | 26 |
+| `high` | 36 |
+| `max` | 51 |
+
+End to end in an OpenChamber session, choosing **Thinking: None** produced
+`reasoning: 0`, and choosing **Thinking: Max** on a 46k-token agent request
+produced `reasoning: 33` (both cost `$0`, `output: 2` and `36` respectively).
 
 ## Session affinity and caching
 
@@ -239,8 +303,8 @@ All endpoints require `Authorization: Bearer <OPENCHAMBER_SERVICE_TOKEN>`.
 
 - `GET /health`
 - `GET /state` — key state, masked key, usage, `modelScope`, catalog models
-  (with `pass`, `hidden`, `vision`, and `registered` flags), catalog status
-  (including `registeredCount`), paths
+  (with `pass`, `hidden`, `vision`, `registered`, and `reasoning` levels),
+  catalog status (including `registeredCount`), paths
 - `POST /key` — `{ key }`: verify via `GET /v1/usage`, write the key file,
   refresh modalities from `/v1/models`
 - `DELETE /key` — remove the key
@@ -265,6 +329,10 @@ Environment overrides (used by tests, optional otherwise):
   offline, models default to text-only input.
 - RouterPlus `rp-*` Cursor aliases and non-catalog test models from
   `/v1/models` are ignored; only catalog ids are registered.
+- Thinking levels are family heuristics because the public catalog has no
+  reasoning metadata and RouterPlus exposes no per-model effort list. A new
+  reasoning family that is not in `reasoningLevelsFor()` gets no Thinking
+  menu until a rule is added.
 - RouterPlus does not provide embeddings, audio, moderation, files, or batches.
 - The adapter calls `/v1/chat/completions`, which serves every chat model;
   Claude-specific `/v1/messages` features (e.g. `thinking` blocks) are not

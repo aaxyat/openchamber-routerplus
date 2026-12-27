@@ -3,7 +3,7 @@
 // Run: node scripts/test-core.mjs
 
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -186,17 +186,72 @@ await check("parseCatalog keeps only chat models and maps price, limits, and fal
   assert.deepEqual(gpt.input, ["text"])
   assert.deepEqual(gpt.cost, { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 })
   assert.equal(gpt.released, "2026-09-22")
+  assert.deepEqual(gpt.reasoning, ["none", "low", "medium", "high", "xhigh", "max"])
 
   const other = models.find((m) => m.id === "other/chat")
   assert.equal(other.output, core.DEFAULT_OUTPUT_LIMIT)
   assert.equal(other.output, 32768)
   // Absent cache SKUs bill at the base prompt rate, never $0.
   assert.deepEqual(other.cost, { input: 0.3, output: 1.2, cacheRead: 0.3, cacheWrite: 0.3 })
+  assert.deepEqual(other.reasoning, [])
 
   assert.throws(() => core.parseCatalog({ nope: true }), /no models array/)
   const noPrice = core.parseCatalog({ models: [{ id: "x", output_modalities: ["text"] }] })
   assert.equal(noPrice[0].cost, null)
   assert.equal(noPrice[0].context, core.DEFAULT_CONTEXT_LIMIT)
+})
+
+await check("reasoningLevelsFor maps reasoning families and leaves non-reasoning models empty", () => {
+  assert.deepEqual(core.reasoningLevelsFor("deepseek/deepseek-v4.1-flash-1214"), [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "max",
+  ])
+  assert.deepEqual(core.reasoningLevelsFor("claude-sonnet-5"), ["none", "low", "medium", "high", "max"])
+  assert.deepEqual(core.reasoningLevelsFor("claude-sonnet-5-6"), ["low", "medium", "high", "max"])
+  assert.deepEqual(core.reasoningLevelsFor("claude-haiku-4-5"), [])
+  assert.deepEqual(core.reasoningLevelsFor("gpt-6-luna"), [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ])
+  assert.deepEqual(core.reasoningLevelsFor("gpt-4o"), [])
+  assert.deepEqual(core.reasoningLevelsFor("z-ai/glm-5.3"), ["low", "high", "max"])
+  assert.deepEqual(core.reasoningLevelsFor("qwen/qwen3-vl-32b-instruct"), [])
+  assert.deepEqual(core.reasoningLevelsFor("meta-llama/llama-3.3-70b-instruct"), [])
+  assert.deepEqual(core.reasoningLevelsFor(""), [])
+
+  // A cache written before reasoning existed still gets levels from the model id.
+  const rawCache = {
+    version: 1,
+    fetchedAt: 123,
+    models: [
+      {
+        id: "deepseek/deepseek-v4.1-flash-1214",
+        name: "DS",
+        context: 1000,
+        output: 100,
+        input: ["text"],
+        cost: null,
+        released: null,
+      },
+    ],
+  }
+  const compat = core.pathsForHome(mkdtempSync(join(tmpdir(), "routerplus-core-compat-")))
+  mkdirSync(compat.cacheDir, { recursive: true })
+  writeFileSync(compat.cachePath, JSON.stringify(rawCache), { mode: 0o600 })
+  assert.deepEqual(core.readCache(compat).models[0].reasoning, [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "max",
+  ])
 })
 
 await check("parseLiveModels + mergeLiveModalities add vision only for matching models", () => {

@@ -430,6 +430,15 @@ function renderModelsCard(state) {
     meta.append(badge(`${fmtTokens(model.context)} ctx`), badge(`${fmtTokens(model.output)} out`))
     if (model.pass) meta.append(badge("Pass · $0", "good"))
     if (model.vision) meta.append(badge("vision", "vision"))
+    if (model.reasoning?.length) {
+      const levels = badge(
+        model.reasoning.length > 1
+          ? `thinking: ${model.reasoning[0]}…${model.reasoning[model.reasoning.length - 1]}`
+          : `thinking: ${model.reasoning[0]}`,
+      )
+      levels.title = model.reasoning.join(", ")
+      meta.append(levels)
+    }
     if (model.registered === false && !model.hidden && model.pass !== true) {
       meta.append(badge("not in picker"))
     }

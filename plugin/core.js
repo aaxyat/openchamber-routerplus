@@ -196,6 +196,112 @@ export function isCatalogChatModel(raw) {
   )
 }
 
+// RouterPlus publishes context, prices, and modalities, but not reasoning
+// capability or effort levels. Map known reasoning families to the
+// `reasoning_effort` values they accept, so OpenCode can offer thinking levels
+// as model variants. RouterPlus forwards `reasoning_effort` on OpenAI-dialect
+// routes and maps it to Claude's output_config.effort (low..max; minimal ->
+// low; none disables thinking where supported, else runs at the lowest level).
+// Non-reasoning models stay empty: no thinking-level selector.
+const EFFORT_NONE_LOW_MEDIUM_HIGH = ["none", "low", "medium", "high"]
+const EFFORT_NONE_LOW_MEDIUM_HIGH_MAX = ["none", "low", "medium", "high", "max"]
+const EFFORT_LOW_MEDIUM_HIGH = ["low", "medium", "high"]
+const EFFORT_LOW_MEDIUM_HIGH_MAX = ["low", "medium", "high", "max"]
+
+export function reasoningLevelsFor(rawId) {
+  const id = String(rawId ?? "").trim().toLowerCase()
+  if (!id) return []
+
+  // Claude: RouterPlus maps reasoning_effort to output_config.effort.
+  // Haiku 4.5 ignores effort; Haiku 5.5, Sonnet 5, and Opus 5 accept none.
+  if (id.startsWith("claude-")) {
+    if (id === "claude-haiku-4-5") return []
+    if (id === "claude-haiku-5-5" || id === "claude-sonnet-5" || id === "claude-opus-5") {
+      return ["none", ...EFFORT_LOW_MEDIUM_HIGH_MAX]
+    }
+    if (id.startsWith("claude-fable-") || /^claude-(opus|sonnet|haiku)-5/.test(id)) {
+      return [...EFFORT_LOW_MEDIUM_HIGH_MAX]
+    }
+    if (/^claude-(opus|sonnet)-4-[678]$/.test(id)) return [...EFFORT_LOW_MEDIUM_HIGH_MAX]
+    return []
+  }
+
+  // DeepSeek hybrid chat (V3.1) and V4.x. Verified on V4.1 Flash 1214:
+  // none -> 0 reasoning tokens; low/medium/high/max -> graded reasoning.
+  if (id.startsWith("deepseek/")) return [...EFFORT_NONE_LOW_MEDIUM_HIGH_MAX]
+
+  if (id.startsWith("gpt-")) {
+    if (id.startsWith("gpt-4")) return []
+    if (id.startsWith("gpt-5.4") || id.startsWith("gpt-5.5")) {
+      return ["none", "low", "medium", "high", "xhigh"]
+    }
+    if (id.startsWith("gpt-5.6") || id.startsWith("gpt-6")) {
+      return ["none", "low", "medium", "high", "xhigh", "max"]
+    }
+    if (id.startsWith("gpt-5")) return ["minimal", "low", "medium", "high"]
+    return []
+  }
+  if (id === "openai/gpt-oss-120b" || id === "openai/gpt-oss-20b") {
+    return [...EFFORT_LOW_MEDIUM_HIGH]
+  }
+
+  if (id.startsWith("google/gemini-2.5")) return [...EFFORT_LOW_MEDIUM_HIGH]
+  if (id === "google/gemini-3-flash-preview" || id === "google/gemini-3.1-flash-lite") {
+    return ["none", "minimal", "low", "medium", "high"]
+  }
+  if (id === "google/gemini-3.5-flash" || id === "google/gemini-3.5-flash-lite") {
+    return ["minimal", "low", "medium", "high"]
+  }
+  if (id.startsWith("google/gemini-3")) return [...EFFORT_LOW_MEDIUM_HIGH]
+  if (id.startsWith("google/gemma-4")) return [...EFFORT_NONE_LOW_MEDIUM_HIGH]
+
+  if (id.startsWith("z-ai/glm-5.3") || id === "z-ai/glm-5.4") return ["low", "high", "max"]
+  if (id.startsWith("z-ai/glm-5")) return [...EFFORT_NONE_LOW_MEDIUM_HIGH_MAX]
+
+  if (id.startsWith("moonshotai/kimi-") || id.startsWith("morph/kimi-")) {
+    if (id.includes("k3")) return ["none", "low", "high", "max"]
+    return [...EFFORT_NONE_LOW_MEDIUM_HIGH_MAX]
+  }
+
+  if (id === "minimax/minimax-m3") return [...EFFORT_NONE_LOW_MEDIUM_HIGH_MAX]
+  if (id === "minimax/minimax-m3.1-flash") return ["low", "medium", "high", "xhigh", "max"]
+
+  if (id === "x-ai/grok-4.5") return [...EFFORT_LOW_MEDIUM_HIGH]
+  if (id === "x-ai/grok-4.6") return ["low", "medium", "high", "xhigh"]
+  if (id.startsWith("x-ai/grok-")) return [...EFFORT_LOW_MEDIUM_HIGH]
+
+  if (id.startsWith("qwen/qwen3-vl-")) return [] // instruct models do not think
+  if (id === "qwen/qwen3.8-27b") return ["none", "low", "medium", "xhigh"]
+  if (id === "qwen/qwen4-35b-a3b") return ["none", "low", "high", "xhigh"]
+  if (id.startsWith("qwen/qwen3") || id.startsWith("qwen/qwen4")) {
+    return [...EFFORT_NONE_LOW_MEDIUM_HIGH_MAX]
+  }
+
+  if (id.startsWith("meta/muse-")) return ["low", "medium", "high", "xhigh"]
+  if (id === "mistral-large-4") return [...EFFORT_LOW_MEDIUM_HIGH]
+
+  if (id === "tencent/hy4") return ["none", "low", "high"]
+  if (id.startsWith("inclusionai/ling-")) return [...EFFORT_NONE_LOW_MEDIUM_HIGH_MAX]
+  if (id.startsWith("xiaomi/mimo-")) return [...EFFORT_NONE_LOW_MEDIUM_HIGH_MAX]
+  if (id === "nvidia/nemotron-3-ultra-550b-a55b") return ["none", "medium", "high"]
+  if (id.startsWith("nvidia/nemotron-3.5")) return [...EFFORT_NONE_LOW_MEDIUM_HIGH_MAX]
+  if (id === "reflection/beam-1.0-501b-a23b") return ["low", "medium", "high", "xhigh", "max"]
+  if (
+    id === "thinkingmachines/inkling-2-mini" ||
+    id === "harness-hub/inkling-2-mini-pi-adapted"
+  ) {
+    return ["none", "minimal", "low", "medium", "high", "max"]
+  }
+  if (id === "thinkingmachines/inkling-2-small") {
+    return ["minimal", "low", "medium", "high", "max"]
+  }
+  if (id === "particle-ai/particle-1") {
+    return ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+  }
+  if (id === "ibm-granite/granite-4.2-8b") return ["none", "low", "high"]
+  return []
+}
+
 export function normalizeCatalogModel(raw) {
   const id = typeof raw?.id === "string" ? raw.id.trim() : ""
   if (!id) return null
@@ -231,6 +337,7 @@ export function normalizeCatalogModel(raw) {
     context,
     output,
     input: normalizeModalities(raw.input),
+    reasoning: reasoningLevelsFor(id),
     cost,
     released,
   }
@@ -293,6 +400,7 @@ export function normalizeStoredModel(raw) {
     context: positiveInt(raw.context) ?? DEFAULT_CONTEXT_LIMIT,
     output: positiveInt(raw.output) ?? DEFAULT_OUTPUT_LIMIT,
     input,
+    reasoning: reasoningLevelsFor(id),
     cost,
     released,
   }
