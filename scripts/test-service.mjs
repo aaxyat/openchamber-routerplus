@@ -83,6 +83,29 @@ const stub = {
 }
 
 const goodUsage = { balance_usd: 2.5, credited_usd: 10, spent_usd: 7.5, recent_attempts: [{ request_id: "r0" }] }
+const passUsage = {
+  balance_usd: 0,
+  credited_usd: 0,
+  spent_usd: 0,
+  recent_attempts: [
+    {
+      request_id: "p1",
+      cost_usd: 0,
+      billing_source: "house",
+      model: "deepseek/deepseek-v4.1-flash-1214",
+      inference_cost_usd: 0.0123,
+      price_snapshot_id: "pass:deepseek-peak-2026-12",
+    },
+    {
+      request_id: "p2",
+      cost_usd: 0,
+      billing_source: "house",
+      model: "deepseek/deepseek-v4.1-flash-1214",
+      inference_cost_usd: 0.0004,
+      price_snapshot_id: "pass:deepseek-peak-2026-12",
+    },
+  ],
+}
 
 const stubServer = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://127.0.0.1")
@@ -124,6 +147,7 @@ const stubServer = http.createServer((req, res) => {
       if (stub.usageMode === "null") {
         return send(200, { balance_usd: null, credited_usd: null, spent_usd: null, recent_attempts: [] })
       }
+      if (stub.usageMode === "pass") return send(200, passUsage)
       return send(200, goodUsage)
     }
     if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
@@ -489,6 +513,19 @@ try {
     assert.equal(parsedNulls.configured, true)
     assert.equal(parsedNulls.usage, null)
     assert.match(parsedNulls.error, /no org-level balance/)
+
+    stub.usageMode = "pass"
+    const passQuota = await call("/quota", {
+      method: "POST",
+      body: { v: 1, requestId: "q-pass", method: "usage.read", provider: "routerplus", input: {} },
+    })
+    stub.usageMode = "ok"
+    const parsedPass = usageReadSchema.parse(passQuota.json.data)
+    assert.equal(parsedPass.ok, true)
+    assert.equal(parsedPass.usage.windows.Spent, undefined)
+    assert.equal(parsedPass.usage.windows.Balance, undefined)
+    assert.equal(parsedPass.usage.windows["Pass (last 20)"].valueLabel, "$0.01 drawn")
+    assert.equal(parsedPass.usage.windows["Pass (last 20)"].value.spent, 0.0127)
 
     stub.usageMode = "fail"
     const down = await call("/quota", {

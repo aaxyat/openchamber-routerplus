@@ -233,21 +233,37 @@ function renderUsageCard(state) {
     card.append(banner("error", `Could not read usage: ${data.usageError ?? "unknown error"}`))
     return card
   }
+  const usage = data.usage
+  const hasCreditActivity =
+    (usage.creditedUsd ?? 0) > 0 || (usage.spentUsd ?? 0) > 0 || (usage.balanceUsd ?? 0) > 0
+  const passAttempts = usage.passAttempts ?? 0
   const stats = el("div", "stats")
-  for (const [label, value] of [
-    ["Balance", data.usage.balanceUsd],
-    ["Credited", data.usage.creditedUsd],
-    ["Spent", data.usage.spentUsd],
-  ]) {
+  const entries = []
+  if (hasCreditActivity || passAttempts === 0) {
+    entries.push(
+      ["Balance", formatUsd(usage.balanceUsd)],
+      ["Credited", formatUsd(usage.creditedUsd)],
+      ["Spent", formatUsd(usage.spentUsd)],
+    )
+  }
+  if (passAttempts > 0) {
+    entries.push(
+      ["Pass drawn (last 20)", formatUsd(usage.passRecentUsd)],
+      ["Pass requests (last 20)", String(passAttempts)],
+    )
+  }
+  for (const [label, value] of entries) {
     const stat = el("div", "stat")
-    stat.append(el("div", "k", label), el("div", "v", formatUsd(value)))
+    stat.append(el("div", "k", label), el("div", "v", value))
     stats.append(stat)
   }
   card.append(stats)
   const note = el(
     "p",
     "muted small",
-    `${data.usage.recentAttempts ?? 0} recent attempt${data.usage.recentAttempts === 1 ? "" : "s"} recorded on this account.`,
+    passAttempts > 0
+      ? `${usage.recentAttempts ?? 0} recent attempt${usage.recentAttempts === 1 ? "" : "s"} recorded; ${passAttempts} drew ${formatUsd(usage.passRecentUsd)} from your RouterPlus Pass allowance. RouterPlus's API exposes only the last 20 attempts and credit balance; the monthly Pass allowance and renewal are in RouterPlus Billing.`
+      : `${usage.recentAttempts ?? 0} recent attempt${usage.recentAttempts === 1 ? "" : "s"} recorded on this account.`,
   )
   note.style.margin = "8px 0 0"
   card.append(note)

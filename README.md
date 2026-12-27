@@ -51,8 +51,16 @@ and show your balance and spend in OpenChamber's Usage list.
   reports the reply, `usage.cost`, serving provider, request id, and latency.
   Failures show RouterPlus's `error_type` (e.g. `insufficient_quota`) instead
   of a generic error.
-- **Usage row**: answers OpenChamber's quota-provider protocol with Balance and
-  Spent windows from `GET /v1/usage`.
+- **Usage row**: answers OpenChamber's quota-provider protocol from
+  `GET /v1/usage`. Credit accounts get Balance and Spent windows. On a
+  Pass-only account (balance, credited, spent all `$0.00`) the row instead
+  shows **Pass (last 20)** — the dollars drawn from the RouterPlus Pass
+  allowance by the 20 most recent attempts, read from each attempt's
+  `inference_cost_usd`.
+- **Rail icon**: `logos/routerplus.svg` is a transparent `currentColor` glyph
+  over `viewBox="0 0 24 24"`, so the host can paint it as a theme mask in the
+  sidebar rail and provider picker. The panel header keeps its own blue-square
+  logo inline.
 - **Offline fallback**: the plugin bundles `plugin/models.json`; a cache in
   `~/.cache/routerplus/catalog.json` bridges restarts and outages.
 - **No build step on install**: `panel/main.js` is committed as a classic IIFE.
@@ -248,6 +256,37 @@ typically a fraction of a cent. They are never automatic.
 - **Balance** — `balance_usd`, e.g. `$2.50`
 - **Spent** — `spent_usd` of `credited_usd` (used percent plus
   `{ kind: "spend", spent, limit }`), e.g. `$7.50 of $10.00`
+- **Pass (last 20)** — only when the returned attempts include Pass-paid ones:
+  `{ kind: "spend", spent: <sum inference_cost_usd>, limit: null }` with label
+  `$0.03 drawn`.
+
+A Pass attempt bills `cost_usd: 0` but draws its list price from the monthly
+allowance; `recent_attempts[].inference_cost_usd` carries that amount and Pass
+price snapshots start with `pass:` (`pass:deepseek-peak-2026-12`). The service
+picks those attempts (or the `PASS_MODEL_ID` equivalent with `cost_usd: 0`,
+`billing_source: "house"`, positive `inference_cost_usd`) and sums the draw.
+
+Behaviour:
+
+- Credit activity (any of `balance_usd`, `credited_usd`, `spent_usd` above 0)
+  keeps the existing Spent and Balance windows; a Pass window is added when
+  Pass attempts are present.
+- A Pass-only account (all three credit totals 0, Pass attempts > 0) drops the
+  three meaningless `$0.00` credit rows and shows only **Pass (last 20)**.
+- An account with no credit activity and no Pass attempts keeps the old zero
+  Balance/Spent rows. All-null org totals stay `null` (no invented numbers).
+
+**Limit:** RouterPlus's API exposes only the 20 most recent attempts and the
+credit balance. There is no documented endpoint for the Pass allowance balance,
+used-of-allowance total, current throttle window or renewal date — checked
+`GET /v1/usage`, `GET /v1/key` (`label`, `usage`, `usage_in_period` stay
+credit-focused), `GET /v1/limits`, and the management/activity docs (which
+require a `tm_mk_` management key and report charged spend, not allowance
+draw). The console Billing page's `$0.02 of $125 used · $25 is open now · renews
+January 27` is server-rendered behind the RouterPlus sign-in. So OpenChamber
+shows the exact Pass draw for the 20 returned attempts, labelled `last 20`, not
+a fabricated monthly percentage; the full allowance figure stays in RouterPlus
+Billing. The panel Usage card says the same and lists the pass request count.
 
 Fields are shown as `null`-safe: a key bound to an explicit workspace or
 principal gets `null` org totals from RouterPlus, so the row reports that
@@ -329,6 +368,9 @@ Environment overrides (used by tests, optional otherwise):
   offline, models default to text-only input.
 - RouterPlus `rp-*` Cursor aliases and non-catalog test models from
   `/v1/models` are ignored; only catalog ids are registered.
+- Pass monthly allowance usage (`$0.02 of $125 used`, throttle window, renewal
+  date) is not exposed by the RouterPlus API; the usage row reports the Pass
+  draw from the 20 most recent attempts only.
 - Thinking levels are family heuristics because the public catalog has no
   reasoning metadata and RouterPlus exposes no per-model effort list. A new
   reasoning family that is not in `reasoningLevelsFor()` gets no Thinking

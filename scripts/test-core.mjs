@@ -405,7 +405,14 @@ await check("requestJson extracts RouterPlus error types from OpenAI and Anthrop
 
 await check("fetchUsage normalizes totals and rejects malformed payloads", async () => {
   const usage = await core.fetchUsage("k", { fetchImpl: makeFetch() })
-  assert.deepEqual(usage, { balanceUsd: 12.5, creditedUsd: 20, spentUsd: 7.5, recentAttempts: 0 })
+  assert.deepEqual(usage, {
+    balanceUsd: 12.5,
+    creditedUsd: 20,
+    spentUsd: 7.5,
+    recentAttempts: 0,
+    passRecentUsd: 0,
+    passAttempts: 0,
+  })
   await assert.rejects(
     () =>
       core.fetchUsage("k", {
@@ -413,6 +420,59 @@ await check("fetchUsage normalizes totals and rejects malformed payloads", async
       }),
     /unexpected usage payload/,
   )
+})
+
+await check("normalizeUsage sums Pass draw from recent_attempts inference_cost_usd", () => {
+  const passUsage = core.normalizeUsage({
+    balance_usd: 0,
+    credited_usd: 0,
+    spent_usd: 0,
+    recent_attempts: [
+      {
+        request_id: "a",
+        cost_usd: 0,
+        billing_source: "house",
+        model: core.PASS_MODEL_ID,
+        inference_cost_usd: 0.000328,
+        price_snapshot_id: "pass:deepseek-peak-2026-12",
+      },
+      {
+        request_id: "b",
+        cost_usd: 0,
+        billing_source: "house",
+        model: "gpt-6-luna",
+        inference_cost_usd: 0.01,
+        price_snapshot_id: "other",
+      },
+      {
+        request_id: "c",
+        cost_usd: 0.5,
+        billing_source: "house",
+        model: core.PASS_MODEL_ID,
+        inference_cost_usd: 0.4,
+        price_snapshot_id: "price-x",
+      },
+      {
+        request_id: "d",
+        cost_usd: 0,
+        billing_source: "house",
+        model: core.PASS_MODEL_ID,
+        inference_cost_usd: 0.0001,
+      },
+      { request_id: "e" },
+    ],
+  })
+  assert.equal(passUsage.recentAttempts, 5)
+  assert.equal(passUsage.passAttempts, 2)
+  assert.equal(passUsage.passRecentUsd, 0.000428)
+  assert.deepEqual(passUsage, {
+    balanceUsd: 0,
+    creditedUsd: 0,
+    spentUsd: 0,
+    recentAttempts: 5,
+    passRecentUsd: 0.000428,
+    passAttempts: 2,
+  })
 })
 
 await check("usageWindows and formatUsd map RouterPlus totals to OpenChamber quota windows", () => {
@@ -435,6 +495,42 @@ await check("usageWindows and formatUsd map RouterPlus totals to OpenChamber quo
     value: { kind: "spend", spent: 0, limit: null },
   })
   assert.deepEqual(noCredit.Balance, { usedPercent: null, valueLabel: "$0.00" })
+
+  // A Pass-only account shows the Pass draw observed in the last 20 attempts,
+  // not three $0.00 credit rows.
+  const passOnly = core.usageWindows({
+    balanceUsd: 0,
+    creditedUsd: 0,
+    spentUsd: 0,
+    passRecentUsd: 0.029195,
+    passAttempts: 14,
+  })
+  assert.equal(passOnly.Spent, undefined)
+  assert.equal(passOnly.Balance, undefined)
+  assert.deepEqual(passOnly["Pass (last 20)"], {
+    usedPercent: null,
+    valueLabel: "$0.03 drawn",
+    value: { kind: "spend", spent: 0.029195, limit: null },
+  })
+
+  const both = core.usageWindows({
+    balanceUsd: 2.5,
+    creditedUsd: 10,
+    spentUsd: 7.5,
+    passRecentUsd: 0.5,
+    passAttempts: 2,
+  })
+  assert.equal(both.Spent.usedPercent, 75)
+  assert.equal(both.Balance.valueLabel, "$2.50")
+  assert.equal(both["Pass (last 20)"].valueLabel, "$0.50 drawn")
+
+  // null usage still yields null unless there is pass usage to show.
+  assert.equal(
+    core.usageWindows({ balanceUsd: null, creditedUsd: null, spentUsd: null, passRecentUsd: 0.02, passAttempts: 1 })[
+      "Pass (last 20)"
+    ].valueLabel,
+    "$0.02 drawn",
+  )
 })
 
 for (const line of results) console.log(line)

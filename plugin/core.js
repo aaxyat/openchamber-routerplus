@@ -541,16 +541,47 @@ export async function requestJson(
   return { payload: payload ?? {}, headers: response.headers ?? null, status: response.status }
 }
 
+function roundUsd(value) {
+  return Math.round(value * 1_000_000) / 1_000_000
+}
+
 export function normalizeUsage(payload) {
   if (!payload || typeof payload !== "object") return null
   if (!("balance_usd" in payload) && !("credited_usd" in payload) && !("spent_usd" in payload)) {
     return null
   }
+  const attempts = Array.isArray(payload.recent_attempts) ? payload.recent_attempts : []
+  // RouterPlus Pass requests bill $0 (cost_usd 0) but draw their list price from
+  // the monthly allowance: /v1/usage recent_attempts[].inference_cost_usd has
+  // the amount taken from the Pass (price_snapshot_id starts with "pass:").
+  // The API returns only the 20 most recent attempts; there is no documented
+  // endpoint for the allowance balance or renewal date.
+  let passRecentUsd = 0
+  let passAttempts = 0
+  for (const attempt of attempts) {
+    if (!attempt || typeof attempt !== "object") continue
+    const snapshot =
+      typeof attempt.price_snapshot_id === "string" ? attempt.price_snapshot_id : ""
+    const inference = finiteNonNegative(attempt.inference_cost_usd)
+    const cost = finiteNonNegative(attempt.cost_usd)
+    const isPass =
+      snapshot.startsWith("pass:") ||
+      (attempt.billing_source === "house" &&
+        attempt.model === PASS_MODEL_ID &&
+        cost === 0 &&
+        inference !== null &&
+        inference > 0)
+    if (!isPass || inference === null) continue
+    passRecentUsd += inference
+    passAttempts += 1
+  }
   return {
     balanceUsd: finiteNonNegative(payload.balance_usd),
     creditedUsd: finiteNonNegative(payload.credited_usd),
     spentUsd: finiteNonNegative(payload.spent_usd),
-    recentAttempts: Array.isArray(payload.recent_attempts) ? payload.recent_attempts.length : 0,
+    recentAttempts: attempts.length,
+    passRecentUsd: roundUsd(passRecentUsd),
+    passAttempts,
   }
 }
 

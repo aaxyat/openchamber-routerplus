@@ -22,7 +22,14 @@ const check = async (name, fn) => {
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
 
-const usage = { balanceUsd: 2.5, creditedUsd: 10, spentUsd: 7.5, recentAttempts: 2 }
+const usage = {
+  balanceUsd: 2.5,
+  creditedUsd: 10,
+  spentUsd: 7.5,
+  recentAttempts: 2,
+  passRecentUsd: 0,
+  passAttempts: 0,
+}
 
 const modelGpt = {
   id: "gpt-6-luna",
@@ -414,7 +421,10 @@ try {
     for (const file of ["logos/routerplus.svg", "plugin/index.js", "plugin/core.js", "service/main.js", "plugin/models.json"]) {
       assert.equal(existsSync(resolve(projectDir, file)), true, `${file} should exist`)
     }
-    assert.match(readFileSync(resolve(projectDir, "logos/routerplus.svg"), "utf8"), /viewBox="0 0 32 32"/)
+    const logo = readFileSync(resolve(projectDir, "logos/routerplus.svg"), "utf8")
+    assert.match(logo, /viewBox="0 0 24 24"/)
+    assert.match(logo, /fill="currentColor"/, "rail icon is painted as a currentColor mask")
+    assert.doesNotMatch(logo, /<rect/, "rail icon must have a transparent background")
   })
 } finally {
   // no resources to close
