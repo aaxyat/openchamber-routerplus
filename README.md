@@ -94,8 +94,17 @@ sandbox.
 
 ### From GitHub
 
-Once pushed, install the same repository from its Git URL in OpenChamber's
-extension dialog.
+Install the repository from its Git URL in OpenChamber's extension dialog:
+`https://github.com/aaxyat/openchamber-routerplus`.
+
+### From npm
+
+The package is published as
+[`openchamber-routerplus`](https://www.npmjs.com/package/openchamber-routerplus):
+
+```bash
+npm install openchamber-routerplus
+```
 
 Settings and keys are machine-local; after installing on another machine, add
 the key there.

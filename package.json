@@ -1,10 +1,34 @@
 {
   "name": "openchamber-routerplus",
   "version": "1.0.0",
-  "private": true,
   "license": "MIT",
   "description": "RouterPlus — one API key for many model providers, registered as an OpenCode provider with a panel, usage row, and model catalog for OpenChamber.",
+  "keywords": [
+    "openchamber",
+    "opencode",
+    "routerplus",
+    "provider",
+    "extension",
+    "plugin"
+  ],
+  "homepage": "https://github.com/aaxyat/openchamber-routerplus#readme",
+  "bugs": {
+    "url": "https://github.com/aaxyat/openchamber-routerplus/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aaxyat/openchamber-routerplus.git"
+  },
   "type": "module",
+  "files": [
+    "panel/",
+    "plugin/",
+    "service/",
+    "logos/",
+    "scripts/",
+    "README.md",
+    "LICENSE"
+  ],
   "openchamber": {
     "apiVersion": 1,
     "engines": {
