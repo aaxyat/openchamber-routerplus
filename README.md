@@ -1,0 +1,260 @@
+# RouterPlus
+
+**RouterPlus for OpenChamber — one API key for many model providers.**
+
+An OpenChamber extension that registers the
+[RouterPlus](https://app.routerplus.com/docs/overview) gateway as the OpenCode
+provider `routerplus`. It ships a GUI panel, a local host service, and an
+OpenCode v2 plugin half: save your `tm_vk_…` key, verify it, browse and hide
+chat models from RouterPlus's live catalog, run a billable 64-token test call,
+and show your balance and spend in OpenChamber's Usage list.
+
+## Features
+
+- **API key handling**: paste a RouterPlus key in the panel; it is verified
+  against `GET /v1/usage` before saving and written only to
+  `~/.config/opencode/routerplus-key` (mode `600`). The panel shows a mask, never
+  the key.
+- **Provider registration**: adds provider `routerplus` on OpenCode's
+  OpenAI-compatible runtime at `https://api.routerplus.com/v1`; model metadata
+  (context window, output limit, prices, vision input) is refreshed from
+  RouterPlus automatically.
+- **Live chat catalog**: reads the public
+  [`/api/models.json`](https://app.routerplus.com/api/models.json) catalog,
+  keeps the 128 chat models, and merges `architecture.input_modalities` from
+  `GET /v1/models` (with your key) so vision-capable models get screenshots.
+  Image, video, and decision models are not registered as chat models.
+- **Model hiding**: hide noisy models from the OpenCode picker without editing
+  config; hidden ids persist in `~/.config/opencode/routerplus.json`.
+- **Stable session ids for sticky routing**: every RouterPlus request carries
+  one consistent `x-session-id` per OpenCode session (see
+  [Session affinity and caching](#session-affinity-and-caching)).
+- **One-shot test call**: sends a 64-token chat completion to the Pass-covered
+  model `deepseek/deepseek-v4.1-flash-1214` (falling back to `gpt-6-luna`) and
+  reports the reply, `usage.cost`, serving provider, request id, and latency.
+  Failures show RouterPlus's `error_type` (e.g. `insufficient_quota`) instead
+  of a generic error.
+- **Usage row**: answers OpenChamber's quota-provider protocol with Balance and
+  Spent windows from `GET /v1/usage`.
+- **Offline fallback**: the plugin bundles `plugin/models.json`; a cache in
+  `~/.cache/routerplus/catalog.json` bridges restarts and outages.
+- **No build step on install**: `panel/main.js` is committed as a classic IIFE.
+
+## Requirements
+
+- OpenChamber `>= 2.7.0` (verified on OpenChamber 2.11.x with OpenCode v2)
+- A RouterPlus API key (`tm_vk_…` from
+  [Console → API keys](https://app.routerplus.com/console/keys)) and either
+  RouterPlus Pass or credit.
+- Bun only if you rebuild the panel during development.
+
+## Install
+
+### From a local folder
+
+1. Open **Settings → Extensions** in OpenChamber.
+2. Add an extension from a folder and select this repository (or run
+   `bun node_modules/@openchamber/sdk/scripts/check-guest.ts .` first).
+3. Approve the requested capabilities:
+   - `service` — the local host service that verifies the key, refreshes the
+     catalog, runs the test call, and answers quota reads
+   - `filesystem` — `~/.config/opencode/routerplus.json`,
+     `~/.config/opencode/routerplus-key`, and `~/.cache/routerplus/**`
+   - `opencodePlugin` — registers the `routerplus` provider with OpenCode
+4. Open the **RouterPlus** panel, paste your key, and save it.
+
+The service runs as a host process with your user access. The declared
+filesystem/service permissions are intent and API boundaries, not an OS
+sandbox.
+
+### From GitHub
+
+Once pushed, install the same repository from its Git URL in OpenChamber's
+extension dialog.
+
+Settings and keys are machine-local; after installing on another machine, add
+the key there.
+
+## Configuration
+
+| Path | Contents | Mode |
+|---|---|---|
+| `~/.config/opencode/routerplus-key` | API key, one line | `600` |
+| `~/.config/opencode/routerplus.json` | `{ "version": 1, "hiddenModels": ["…"] }` | `600` |
+| `~/.cache/routerplus/catalog.json` | Last merged chat catalog | `600` |
+
+The plugin also falls back to the `TM_API_KEY` environment variable when no key
+file exists. The service only considers the key file, so the panel reflects
+what it can verify.
+
+### What the plugin registers
+
+For provider `routerplus`, on every provider rebuild the plugin:
+
+- sets `package` = `@opencode/ai/providers/openai-compatible`
+- sets `settings.baseURL` = `https://api.routerplus.com/v1`
+- sets `settings.apiKey` = the key value read at transform time (never a
+  `{file:…}` placeholder, which OpenCode does not resolve for providers added
+  through `ctx.provider.transform`)
+- registers every non-hidden catalog chat model with:
+  - `limit.context` = catalog `context_length` (fallback `128000`)
+  - `limit.output` = catalog `max_output_tokens` (fallback `32768`, RouterPlus's
+    documented default when a model declares no maximum)
+  - `capabilities.tools` = `true`, `capabilities.input` =
+    `["text"]` or `["text", "image"]`, `capabilities.output` = `["text"]`
+  - `cost[0]` = `{ input, output, cache.read, cache.write }` USD per million
+    tokens from the catalog (absent cache SKUs fall back to the prompt rate,
+    never `$0`)
+  - `time.released` from the catalog
+
+Changes to the key file, settings, or catalog cache trigger a debounced
+provider reload without restarting OpenChamber.
+
+## Session affinity and caching
+
+RouterPlus keeps prompt caches warm when requests for one conversation reach
+the same provider. It accepts a session id from the first valid value among:
+
+1. `session_id` in the request body
+2. `x-session-id` header
+3. `x-session-affinity` header
+4. `x-claude-code-session-id` header
+
+A valid value is 1–256 printable ASCII characters. RouterPlus maps it to
+`prompt_cache_key` on OpenAI routes and `x-session-id` on MorphLLM routes.
+
+OpenCode v2 already sends `X-Session-Id` and `x-session-affinity` on every
+session model request, set to the session's stable affinity id
+(`parentID ?? fork.sessionID ?? id`). That means every turn of a session — and
+its subagents and forks — carries one consistent id. This extension adds a
+`model.request` session hook for provider `routerplus` as a guarantee: if
+`x-session-id` is missing it is filled from `x-session-affinity` (or
+`x-opencode-session-id`, then the session id), sanitized to printable ASCII and
+256 characters. Existing headers are left untouched.
+
+What the gateway does with it is documented in
+[Agent integration → Sessions and caching](https://app.routerplus.com/docs/agent-integration#sessions-and-caching):
+values reach OpenAI/MorphLLM unchanged; Anthropic and Bedrock routes have no
+session input and rely on identical prompt starts. RouterPlus routing is
+deterministic between failures, so a turn only moves provider when the first
+route fails, its pool is full, or its 429 pause is active.
+
+To keep cache hits high, also keep the prompt start byte-identical (same system
+prompt, same tool order, append-only history) and avoid a second request with
+the same `max_tokens` overhead.
+
+## Test call
+
+The panel's **Run test call** sends one non-streamed
+`POST /v1/chat/completions` with `max_tokens: 64`:
+
+- default model: `deepseek/deepseek-v4.1-flash-1214`, which RouterPlus Pass
+  covers at `$0` (fallback `gpt-6-luna` when absent from the catalog)
+- returns reply text, `usage.cost`, `x-tm-provider`, `x-tm-attempts`,
+  `x-tm-upstream-model`, `x-request-id`, and latency
+- the 64-token budget leaves room for reasoning tokens so the Pass model returns a visible reply; on failure returns RouterPlus's typed error (`insufficient_quota`,
+  `rate_limit`, `auth`, …). A zero-balance account sees the gateway's own
+  message plus a hint to add credit or raise the key's spend cap.
+
+Test calls are billable on credit accounts; a single 64-token call is
+typically a fraction of a cent. They are never automatic.
+
+## Usage rows
+
+`POST /quota` accepts OpenChamber's `usage.read` wire (`v: 1`) and reads
+`GET /v1/usage` for the saved key:
+
+- **Balance** — `balance_usd`, e.g. `$2.50`
+- **Spent** — `spent_usd` of `credited_usd` (used percent plus
+  `{ kind: "spend", spent, limit }`), e.g. `$7.50 of $10.00`
+
+Fields are shown as `null`-safe: a key bound to an explicit workspace or
+principal gets `null` org totals from RouterPlus, so the row reports that
+instead of inventing numbers. Failed reads surface `RouterPlus usage read
+failed (HTTP …): …`. Results are memoized for 10 seconds in the service;
+`/verify`, `/key`, and `/quota` force a fresh read.
+
+## Security
+
+- The key is verified before being written, stored only in the mode-`600` key
+  file, never returned by the service (only a mask such as
+  `tm_vk_…abcd (54 chars)`), and never written to settings or logs.
+- Writes are atomic (temp file + rename) and forced to mode `600`.
+- The service listens only on `127.0.0.1:${OPENCHAMBER_SERVICE_PORT}` and
+  requires `Authorization: Bearer ${OPENCHAMBER_SERVICE_TOKEN}` on every
+  request, including `/health`.
+- File mode `600` protects the key from other OS users, not from processes
+  running as your user. The extension must read the key to send it to
+  RouterPlus.
+
+## Development
+
+```bash
+npm install
+npm run build        # bun scripts/build-panel.mjs → panel/main.js (committed)
+npm run models       # regenerate plugin/models.json from the public catalog
+npm test             # core + service + plugin + panel tests
+bun node_modules/@openchamber/sdk/scripts/check-guest.ts .
+```
+
+Layout:
+
+```text
+package.json            OpenChamber manifest + scripts
+logos/routerplus.svg    provider/extension logo
+plugin/
+  core.js               settings, key, catalog, API, cache logic
+  quota.js              pure USD/quota window helpers (browser-safe)
+  index.js              OpenCode v2 plugin (provider.transform + session hook)
+  models.json           bundled fallback chat catalog
+service/main.js         Host service HTTP API, key verification, quota
+panel/
+  index.html            Panel iframe shell
+  src/controller.js     Panel controller (tested without a browser)
+  src/main.js           Panel UI
+  main.js               Built IIFE asset (committed)
+scripts/                Build, catalog generator, and hermetic tests
+```
+
+### Service API (loopback only)
+
+All endpoints require `Authorization: Bearer <OPENCHAMBER_SERVICE_TOKEN>`.
+
+- `GET /health`
+- `GET /state` — key state, masked key, usage, catalog models (with `hidden`
+  and `vision` flags), catalog status, paths
+- `POST /key` — `{ key }`: verify via `GET /v1/usage`, write the key file,
+  refresh modalities from `/v1/models`
+- `DELETE /key` — remove the key
+- `POST /verify` — re-check the saved key (`{ ok, usage, state }` or
+  `{ ok: false, error, errorType, status, requestId, state }`)
+- `POST /catalog/refresh` — refetch catalog and modalities
+- `PUT /models/hidden` — `{ modelId, hidden }`
+- `POST /test` — `{ model? }` one billable 64-token chat completion
+- `POST /quota` — OpenChamber quota-provider wire
+
+Environment overrides (used by tests, optional otherwise):
+`ROUTERPLUS_API_BASE`, `ROUTERPLUS_CATALOG_URL`, `ROUTERPLUS_TIMEOUT_MS`,
+`ROUTERPLUS_TEST_TIMEOUT_MS`.
+
+## Limitations
+
+- Registers chat models only (`output_modalities: ["text"]`). Image, video,
+  and decision models in the RouterPlus catalog are not exposed.
+- Vision support depends on `GET /v1/models` with a key; without a key or
+  offline, models default to text-only input.
+- RouterPlus `rp-*` Cursor aliases and non-catalog test models from
+  `/v1/models` are ignored; only catalog ids are registered.
+- RouterPlus does not provide embeddings, audio, moderation, files, or batches.
+- The adapter calls `/v1/chat/completions`, which serves every chat model;
+  Claude-specific `/v1/messages` features (e.g. `thinking` blocks) are not
+  exposed separately.
+- RouterPlus Pass covers `deepseek/deepseek-v4.1-flash-1214`; other models
+  require account credit. The panel reports `insufficient_quota` rather than
+  hiding it.
+- Targets OpenChamber 2.10+ with OpenCode v2; legacy v1 config hooks are not
+  included.
+
+## License
+
+MIT

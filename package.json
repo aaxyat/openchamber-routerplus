@@ -1,0 +1,52 @@
+{
+  "name": "openchamber-routerplus",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "RouterPlus — one API key for many model providers, registered as an OpenCode provider with a panel, usage row, and model catalog for OpenChamber.",
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.7.0"
+    },
+    "id": "routerplus",
+    "name": "RouterPlus",
+    "icon": "logos/routerplus.svg",
+    "contributes": {
+      "panel": {
+        "id": "routerplus",
+        "name": "RouterPlus",
+        "icon": "logos/routerplus.svg",
+        "entry": "panel/index.html"
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "provides": [
+          "quota"
+        ]
+      },
+      "quota": {
+        "providers": []
+      },
+      "providerLogos": {
+        "routerplus": "logos/routerplus.svg"
+      },
+      "opencodePlugin": "plugin",
+      "filesystem": [
+        "~/.config/opencode/routerplus.json",
+        "~/.config/opencode/routerplus-key",
+        "~/.cache/routerplus/**"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "bun scripts/build-panel.mjs",
+    "models": "node scripts/gen-models.mjs",
+    "test": "node scripts/test-core.mjs && node scripts/test-service.mjs && node scripts/test-plugin.mjs && node scripts/test-panel.mjs"
+  },
+  "devDependencies": {
+    "@openchamber/sdk": "2.10.2"
+  }
+}
