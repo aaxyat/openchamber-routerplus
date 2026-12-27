@@ -1,6 +1,6 @@
 {
   "name": "openchamber-routerplus",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT",
   "description": "RouterPlus — one API key for many model providers, registered as an OpenCode provider with a panel, usage row, and model catalog for OpenChamber.",
   "keywords": [
